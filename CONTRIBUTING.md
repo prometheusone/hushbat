@@ -18,7 +18,7 @@ Out of scope here: meetings, speakers, summaries, project memory, agent access, 
 
 ## Your code is also used in the Hushbat app
 
-The Hushbat app is built on the packages in this repository. A fix you contribute here ships in that commercial app too. Contributions are accepted under Apache-2.0, as section 5 of the licence states, and nothing more is asked of you. If that is not acceptable to you, please do not contribute.
+The Hushbat app is built on the packages in this repository. A fix you contribute here ships in that commercial app too. Contributions are accepted under Apache-2.0, as section 5 of the licence states, and nothing more is asked of you. The example app under `App/` is the exception: it is GPL-3.0, changes to it are accepted under GPL-3.0, and its scope is fixed in [App/README.md](App/README.md). If that is not acceptable to you, please do not contribute.
 
 ## Bugs
 

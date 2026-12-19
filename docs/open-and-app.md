@@ -11,7 +11,9 @@ Hushbat Open is the dictation code in this repository. Hushbat is the commercial
 | Safe paste, clipboard kept, secure-input handling | ✓ | ✓ |
 | Model installation with hash checks | ✓ | ✓ |
 | Command-line tool: transcribe a file, dictate into the terminal | ✓ | |
-| The app itself: menu bar, settings, overlay | | ✓ |
+| A dictation app with a menu-bar item, model list and live text | ✓, built from source | ✓ |
+| A signed download with updates | | ✓ |
+| Dictation history and statistics | | ✓ |
 | Text cleanup by a local language model | | ✓ |
 | Snippets, writing styles, personal dictionary | | ✓ |
 | Meeting recording and transcription, speakers | | ✓ |

@@ -9,6 +9,7 @@ let package = Package(
         .library(name: "HushbatDictationKit", targets: ["HushbatDictationKit"]),
         .executable(name: "hushbat", targets: ["hushbat"]),
         .executable(name: "LocalFlowClipboard", targets: ["LocalFlowClipboard"]),
+        .executable(name: "HushbatOpen", targets: ["HushbatOpen"]),
     ],
     dependencies: [
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", exact: "1.1.1"),
@@ -28,6 +29,10 @@ let package = Package(
             .product(name: "FluidAudio", package: "FluidAudio"),
         ]),
         .executableTarget(name: "LocalFlowClipboard"),
+        // The example app. Everything under App/ is GPL-3.0; see App/LICENSE.
+        .executableTarget(name: "HushbatOpen", dependencies: ["HushbatDictationCore", "HushbatDictationKit"],
+                          path: "App/Sources"),
+        .testTarget(name: "HushbatOpenTests", dependencies: ["HushbatOpen"], path: "App/Tests"),
         .testTarget(name: "HushbatCLITests", dependencies: ["hushbat"]),
         .testTarget(name: "HushbatDictationCoreTests", dependencies: ["HushbatDictationCore"]),
         .testTarget(name: "HushbatDictationKitTests", dependencies: ["HushbatDictationKit"]),

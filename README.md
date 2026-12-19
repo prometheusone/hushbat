@@ -16,13 +16,34 @@ The open-source dictation core of [Hushbat](https://hushbat.com) for macOS: loca
 
 **What you get from this repository**
 
+- **A small Mac app** you build from source: hold a shortcut, speak, and the text is put where your cursor is. Dictation only.
 - **A command-line tool** that turns speech into text on your Mac, from the microphone or from a file, with three local speech models. It also tells you which model fits your Mac and your language.
 - **Two Swift packages** you can put in your own app: the decisions (`HushbatDictationCore`) and the macOS side (`HushbatDictationKit`).
 - **The code that listens.** What captures the microphone, watches the keyboard and touches the clipboard in Hushbat is here to read.
 
-There is no app to download here. The Hushbat app built on this code is coming soon at [hushbat.com](https://hushbat.com).
+There is nothing to download here; the app is built from this source. Meetings, notes, memory and agent tools: download [Hushbat](https://hushbat.com).
 
-## Try it
+## The app
+
+<p align="center"><img src="docs/assets/app.png" alt="The Hushbat Open window: permissions, the three speech models, the shortcut and the microphone" width="62%"></p>
+
+You need an Apple silicon Mac with macOS 14 or later and Xcode 26 or later. The first build takes a few minutes.
+
+```bash
+git clone https://github.com/prometheusone/hushbat.git
+cd hushbat
+App/build.sh --open
+```
+
+Hushbat Open sits in the menu bar. Allow the microphone and Accessibility, download one speech model, then hold **⌃⌥ Space**, speak and let go. A panel shows the text while you speak, and Escape throws it away.
+
+<p align="center"><img src="docs/assets/app-panel.png" alt="The panel while listening: a waveform and the text so far" width="52%"></p>
+
+The paste is skipped when the text field changed, when you typed or clicked in the meantime, and in a password field; the text then waits in the menu bar to be copied.
+
+It is an example around the two packages and it stays small: no text cleanup, no history, no snippets, no meetings. [More about the app](App/README.md).
+
+## The command-line tool
 
 You need an Apple silicon Mac with macOS 14 or later and Xcode 26 or later.
 
@@ -118,6 +139,7 @@ let text = try await speech.transcribeLive(buffer, using: .nemotron) { partial i
 
 | Target | What it does |
 |---|---|
+| `HushbatOpen` | The example app in `App/`: menu bar, one window, the floating panel. GPL-3.0. |
 | `hushbat` | The command-line tool: `doctor`, `models`, `install`, `verify`, `transcribe`, `listen`, `microphones`. |
 | `HushbatDictationCore` | Decisions, with no I/O and no dependencies. Hold-to-talk, middle-mouse and hands-free gestures. The dictation lifecycle. Where a paste may go and when it is refused. The secure-input rule. Live text assembly and which final text is kept. |
 | `HushbatDictationKit` | The macOS side. Microphone capture bound to the device you chose. The global shortcut and mouse event tap. Paste with a clipboard snapshot and restore. A model store that checks every file against a recorded hash. Speech recognition with [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift) and [FluidAudio](https://github.com/FluidInference/FluidAudio). |
@@ -126,6 +148,7 @@ let text = try await speech.transcribeLive(buffer, using: .nemotron) { partial i
 ```mermaid
 flowchart LR
     CLI[hushbat CLI] --> Kit
+    Open[Hushbat Open app] --> Kit
     App[Your app] --> Kit
     Kit[HushbatDictationKit] --> Core[HushbatDictationCore]
     Kit --> WK[WhisperKit]
@@ -152,8 +175,8 @@ Run `swift test` to check the shared engine and command-line behaviour. Test mic
 
 ## Known limits
 
-- **No app and no releases.** The API can change without notice until there is a tag.
-- **The command-line tool does not paste and has no shortcut.** `listen` prints the text in the terminal it runs in. The global shortcut and the checked paste are in the packages and need an app around them.
+- **No releases.** The app is built from source and the API can change without notice until there is a tag.
+- **The command-line tool does not paste and has no shortcut.** `listen` prints the text in the terminal it runs in. The global shortcut and the checked paste are in the app.
 - **The clipboard helper is expected inside the host app**, at `Contents/Helpers/LocalFlowClipboard`.
 - **Old names.** LocalFlow was the project's working name. It is still in some type names, messages and the default model folder, `~/Library/Application Support/LocalFlow/Models`.
 - **No speech sample for the device check.** `SpeechRecognition.benchmark` looks for `device-check.aiff` in the package resources and throws when it is missing. Use `hushbat transcribe` to measure your Mac.
@@ -174,4 +197,4 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) first. The scope is dictation, and ideas
 
 ## Licence
 
-Code: [Apache-2.0](LICENSE). The name Hushbat, the bat logo and the artwork in `docs/assets` are not licensed; forks need their own name and icon. See [TRADEMARK.md](TRADEMARK.md).
+Code: [Apache-2.0](LICENSE), except the example app under `App/`, which is [GPL-3.0](App/LICENSE). The name Hushbat, the bat logo and the artwork in `docs/assets` are not licensed; forks need their own name and icon. See [TRADEMARK.md](TRADEMARK.md).

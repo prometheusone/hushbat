@@ -6,11 +6,12 @@ The package needs macOS 14 and is written in Swift 6 language mode. [Which model
 
 ## The targets
 
-Core imports only Foundation and holds state machines and decisions. Kit talks to macOS and the speech libraries. `LocalFlowClipboard` is an executable that Kit starts as a child process. The `hushbat` command-line tool sits on top of Kit and uses the model store, speech recognition, the live audio buffer and the device and preset rules. Its `listen` command also uses microphone capture. It never touches the shortcut or the paste.
+Core imports only Foundation and holds state machines and decisions. Kit talks to macOS and the speech libraries. `LocalFlowClipboard` is an executable that Kit starts as a child process. The `hushbat` command-line tool sits on top of Kit and uses the model store, speech recognition, the live audio buffer and the device and preset rules. Its `listen` command also uses microphone capture. It never touches the shortcut or the paste. The `HushbatOpen` app in `App/` is the host code for all of it: shortcut, capture, recognition and paste.
 
 ```mermaid
 flowchart LR
     CLI[hushbat] --> Kit
+    Open[HushbatOpen] --> Kit
     Kit[HushbatDictationKit] --> Core[HushbatDictationCore]
     Kit --> WK[WhisperKit]
     Kit --> FA[FluidAudio]
@@ -42,7 +43,7 @@ Code: `DictationLifecycle.swift`, `ActivationGesture.swift`, `ActivationConfigur
 
 ## Life of one dictation
 
-No type here calls the others in sequence. A host app wires them together through callbacks, and this repository has no such app. The diagram shows the order the guards in the code allow.
+No type here calls the others in sequence. A host app wires them together through callbacks. The example app does it in `AppModel.run` (`App/Sources/AppModel.swift`). The diagram shows the order the guards in the code allow.
 
 ```mermaid
 sequenceDiagram
