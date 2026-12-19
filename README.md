@@ -12,22 +12,38 @@
 
 # Hushbat Open
 
-The open-source dictation core of [Hushbat](https://hushbat.com) for macOS: local speech recognition, a global hold-to-talk shortcut and a paste that checks where it lands. Everything runs on your Mac.
+Dictation for macOS that runs on your own Mac. Hold a shortcut, speak, let go: the text is put where your cursor is. No account, no cloud, no audio kept.
 
-**What you get from this repository**
+This is the open-source dictation core of [Hushbat](https://hushbat.com): a small app you build yourself, a command-line tool, and the two Swift packages both are made of.
 
-- **A small Mac app** you build from source: hold a shortcut, speak, and the text is put where your cursor is. Dictation only.
-- **A command-line tool** that turns speech into text on your Mac, from the microphone or from a file, with three local speech models. It also tells you which model fits your Mac and your language.
-- **Two Swift packages** you can put in your own app: the decisions (`HushbatDictationCore`) and the macOS side (`HushbatDictationKit`).
-- **The code that listens.** What captures the microphone, watches the keyboard and touches the clipboard in Hushbat is here to read.
+<p align="center">
+  <a href="#the-app"><b>App</b></a> ·
+  <a href="#the-command-line-tool"><b>Command line</b></a> ·
+  <a href="#which-model"><b>Models</b></a> ·
+  <a href="App/README.md#tips"><b>Tips</b></a> ·
+  <a href="App/README.md#when-something-does-not-work"><b>Troubleshooting</b></a> ·
+  <a href="docs/faq.md"><b>Questions</b></a> ·
+  <a href="docs/architecture.md"><b>How it works</b></a>
+</p>
 
-There is nothing to download here; the app is built from this source. Meetings, notes, memory and agent tools: download [Hushbat](https://hushbat.com).
+## Pick your way in
+
+| You want to | Start here | What it takes |
+|---|---|---|
+| Dictate into any app with a shortcut | [The app](#the-app) | One build command, two permissions, one model download. |
+| Turn recordings into text, or script dictation | [The command-line tool](#the-command-line-tool) | One command per recording. No permissions for files. |
+| Put dictation into your own Mac app | [The packages](#use-it-in-your-own-app) | Two Swift packages, and the example app to copy from. |
+| See what listens on your Mac | [How it works](docs/architecture.md) | The code that opens the microphone, watches the keyboard and touches the clipboard. |
+
+Everything here needs an Apple silicon Mac, macOS 14 or later, Xcode 26 or later, and 8 GB of memory or more.
+
+There is nothing to download here; you build from this source. Meetings, notes, memory and agent tools: download [Hushbat](https://hushbat.com).
 
 ## The app
 
 <p align="center"><img src="docs/assets/app.png" alt="The Hushbat Open window: permissions, the three speech models, the shortcut and the microphone" width="62%"></p>
 
-You need an Apple silicon Mac with macOS 14 or later and Xcode 26 or later. The first build takes a few minutes.
+**1. Build and open it.** The first build takes a few minutes.
 
 ```bash
 git clone https://github.com/prometheusone/hushbat.git
@@ -35,17 +51,25 @@ cd hushbat
 App/build.sh --open
 ```
 
-Hushbat Open sits in the menu bar. Allow the microphone and Accessibility, download one speech model, then hold **⌃⌥ Space**, speak and let go. A panel shows the text while you speak, and Escape throws it away.
+**2. Allow two things** in the window that opens: the microphone, and Accessibility. Accessibility is how the app sees the shortcut and checks the text field before it pastes.
+
+**3. Download one speech model.** English: Nemotron, 626 MB. Any other language: Whisper, 1.64 GB. Nothing is downloaded before you press Download.
+
+**4. Dictate.** Click into a text field, hold **⌃⌥ Space**, speak, let go.
 
 <p align="center"><img src="docs/assets/app-panel.png" alt="The panel while listening: a waveform and the text so far" width="52%"></p>
 
-The paste is skipped when the text field changed, when you typed or clicked in the meantime, and in a password field; the text then waits in the menu bar to be copied.
+Worth knowing from the first minute:
 
-It is an example around the two packages and it stays small: no text cleanup, no history, no snippets, no meetings. [More about the app](App/README.md).
+- **Escape** throws a dictation away.
+- **A skipped paste is not lost.** If you typed or clicked after letting go, if the field changed, or in a password field, nothing is pasted. The text waits under **Copy Last Dictation** in the menu bar.
+- **Another language at Nemotron's speed.** Tick Parakeet Ultra. While you speak you see Nemotron's English guess; what is pasted is Parakeet Ultra's text, in 25 European languages.
+- **Long thoughts.** Switch the shortcut to "Press to start and stop", or turn on the middle mouse button and double-click it. A dictation ends by itself after five minutes.
+- **Your clipboard is put back** after the paste, and Return is never pressed for you.
+
+The app stays small on purpose: no text cleanup, no history, no snippets, no meetings. [The app guide](App/README.md) has the first run in detail, [tips](App/README.md#tips), [what to do when something does not work](App/README.md#when-something-does-not-work) and how to remove it.
 
 ## The command-line tool
-
-You need an Apple silicon Mac with macOS 14 or later and Xcode 26 or later.
 
 ```bash
 git clone https://github.com/prometheusone/hushbat.git
@@ -54,7 +78,7 @@ cd hushbat
 swift run hushbat doctor                      # what this Mac can run, and what to install
 swift run hushbat install streaming --yes     # 626 MB, English, the fastest of the three
 
-say -o hello.aiff "This is a local dictation test. Please review the project notes tomorrow."
+say -v Samantha -o hello.aiff "This is a local dictation test. Please review the project notes tomorrow."
 swift run hushbat transcribe hello.aiff --engine streaming
 ```
 
@@ -62,33 +86,31 @@ swift run hushbat transcribe hello.aiff --engine streaming
 
 That is real output. The speed depends on your Mac; the last line of each run is your own measurement. Nothing is downloaded until you run `install` with `--yes`, and nothing leaves your Mac when you transcribe.
 
-Speaking another language? Install Whisper and drop `--engine`:
+| Command | What it does |
+|---|---|
+| `hushbat doctor` | Says what this Mac can run and which model to install for your language. |
+| `hushbat models` | Lists the three models, their size and whether they are installed. |
+| `hushbat install <model> --yes` | Downloads one model and checks every file against its hash. |
+| `hushbat verify` | Checks the installed files against their hashes again. |
+| `hushbat transcribe <file>` | Writes the text of a recording. `--times` adds start and end times. |
+| `hushbat listen` | Dictates from the microphone into the terminal; Return finishes. |
+| `hushbat microphones` | Lists the microphones this Mac offers. |
+
+A few things people do with it:
 
 ```bash
-swift run hushbat install whisper --yes       # 1.64 GB, any language, written as spoken
-swift run hushbat transcribe recording.m4a
+swift run hushbat install whisper --yes               # any language, written as spoken
+swift run hushbat transcribe interview.m4a --times    # text with the time of each stretch of speech
+swift run hushbat listen | pbcopy                     # speak, press Return, paste anywhere
 ```
 
-### Dictate into the terminal
-
-```bash
-swift run hushbat listen                      # speak, then press Return
-swift run hushbat listen | pbcopy             # the same, with the text on your clipboard
-```
-
-`listen` is one dictation without the shortcut and the paste: the microphone fills a buffer, the text grows on one line while you speak, and Return prints it. macOS asks once whether your terminal app may use the microphone. The audio stays in memory. The command writes no recording file. `swift run hushbat microphones` lists the inputs, and `--microphone` picks one.
-
-For scripts, `hushbat listen --seconds 10 > words.txt 2> status.log` writes the final words to standard output. Live microphone previews appear only when standard error is a terminal. Redirected diagnostics can include the microphone name and timing. A recording limit must be finite and positive.
-
-If the final recognizer returns only whitespace, Hushbat keeps the last usable live words. Silence produces no transcript.
-
-`swift run hushbat help` lists every command. [Which model should I use?](docs/models.md) has the full guide.
+[The command-line guide](docs/cli.md) has recipes for a folder of recordings, a fixed language, scripts and a faster build, and [Which model should I use?](docs/models.md) has the full model guide.
 
 ## What a dictation does
 
 <p align="center"><img src="docs/assets/dictation-flow.png" alt="Hold a key, speak, let go, and the text is pasted after the destination is checked" width="100%"></p>
 
-The command-line tool shows the first half: the microphone and the recognition. The packages also hold the other half: the global shortcut and the paste. Those need an app around them, with Accessibility permission. [How it fits together](docs/architecture.md) walks through one dictation, check by check.
+The app does all of this. The command-line tool does the first half: the microphone and the recognition. [How it fits together](docs/architecture.md) walks through one dictation, check by check.
 
 ## Which model
 
@@ -102,7 +124,18 @@ Rule of thumb, which is also what `hushbat doctor` applies: English on a Mac wit
 
 Models are not in this repository. Each file is downloaded from a pinned revision on Hugging Face and checked against a recorded SHA-256 before it is used. Read [THIRD-PARTY.md](THIRD-PARTY.md) first: the streaming model is under a licence that is not open source. Details, sizes and trade-offs are in [docs/models.md](docs/models.md).
 
+## Privacy, in facts
+
+- **Network.** One place in this repository opens a connection: the model download from Hugging Face, when you press Download or run `install --yes`. Loading and recognition read only the model folder.
+- **Audio.** It stays in memory during a dictation and is dropped after it. No recording file is written.
+- **Text.** The app keeps the last dictation in memory until a new one replaces it or until you quit. The command-line tool prints to your terminal. Neither writes your words to disk.
+- **On disk.** The model files, and the app's settings: which model, which shortcut, which microphone.
+- **Not in this code.** No account, no analytics, no update check.
+
 ## Use it in your own app
+
+The quickest start is the example app: [`App/Sources/AppModel.swift`](App/Sources/AppModel.swift) is the whole host side in one file, from the shortcut to the paste. [What a host app must provide](docs/architecture.md#what-a-host-app-must-provide) lists the permissions, the helper and the threading rules.
+
 
 There is no tagged release yet, so depend on `main` or on a commit:
 
@@ -167,6 +200,17 @@ Run `swift test` to check the shared engine and command-line behaviour. Test mic
 - **Secure input is respected.** While an app holds secure input, as with a password field, dictating into that app is refused. The app is named when macOS names it.
 - **No translation.** Speech is written in the language spoken.
 
+## Guides
+
+| Guide | What is in it |
+|---|---|
+| [The app](App/README.md) | First run, tips, troubleshooting, what it keeps, how to remove it. |
+| [The command-line tool](docs/cli.md) | Every command and option, recipes, reading the output. |
+| [Which model should I use?](docs/models.md) | The three models, how to pick, how to measure your own Mac. |
+| [Questions](docs/faq.md) | Languages, privacy, licences, Hushbat Open and Hushbat. |
+| [How it fits together](docs/architecture.md) | One dictation, check by check, and what a host app must provide. |
+| [What is open and what is not](docs/open-and-app.md) | Where this repository ends and Hushbat begins. |
+
 ## Hushbat, the app
 
 > Hushbat is a commercial Mac app built on this code. It adds what is not dictation: meeting transcription, a project memory that takes you back to the exact words behind a decision, text cleanup by a local language model, snippets and notes. None of that is developed here.
@@ -180,7 +224,7 @@ Run `swift test` to check the shared engine and command-line behaviour. Test mic
 - **The clipboard helper is expected inside the host app**, at `Contents/Helpers/LocalFlowClipboard`.
 - **Old names.** LocalFlow was the project's working name. It is still in some type names, messages and the default model folder, `~/Library/Application Support/LocalFlow/Models`.
 - **No speech sample for the device check.** `SpeechRecognition.benchmark` looks for `device-check.aiff` in the package resources and throws when it is missing. Use `hushbat transcribe` to measure your Mac.
-- **Live text is English only.** Other languages go through Whisper, or through Parakeet Ultra for the final text.
+- **Fast live text is English only.** Whisper shows other languages about a second behind your voice. Parakeet Ultra writes them when you finish.
 
 ## Get in touch
 

@@ -26,12 +26,14 @@ struct MainView: View {
         .frame(width: 560)
         .frame(minHeight: 420)
         .background(Color(nsColor: .windowBackgroundColor))
-        .confirmationDialog(confirming.map { "Download \($0.component.title)?" } ?? "", isPresented: Binding(
+        .confirmationDialog(confirming.map { ($0.missingBytes > 0 ? "Download " : "Repair ") + $0.component.title + "?" } ?? "", isPresented: Binding(
             get: { confirming != nil }, set: { if !$0 { confirming = nil } }), presenting: confirming) { row in
-            Button("Download \(ModelFacts.size(row.missingBytes))") { model.install(row.component) }
+            Button(row.missingBytes > 0 ? "Download \(ModelFacts.size(row.missingBytes))" : "Check and repair") {
+                model.install(row.component)
+            }
             Button("Cancel", role: .cancel) {}
         } message: { row in
-            Text("From huggingface.co/\(ModelFacts.source(row.component)). Every file is checked against a pinned SHA-256 before it is used.\n\nLicence: \(ModelFacts.licence(row.component)).")
+            Text("From huggingface.co/\(ModelFacts.source(row.component)). Only files that are missing or fail their check are downloaded, and every file is checked against a pinned SHA-256 before it is used.\n\nLicence: \(ModelFacts.licence(row.component)).")
         }
     }
 
@@ -198,9 +200,19 @@ struct MainView: View {
         row.component == model.settings.liveComponent
     }
 
+    private func needsRepair(_ row: ModelRow) -> Bool {
+        guard row.installed else { return false }
+        if case .failed = row.activity { return true }
+        if case .failed = model.engine { return selectedAndFailed(row) }
+        return false
+    }
+
     @ViewBuilder private func modelAction(_ row: ModelRow) -> some View {
         if row.activity.isBusy {
             Button("Cancel") { model.cancelModelTask(row.component) }
+        } else if needsRepair(row) {
+            // The sizes are right but a file failed its hash: install checks every file and replaces those.
+            Button("Repair") { confirming = row }
         } else if row.installed {
             VStack(alignment: .trailing, spacing: 4) {
                 Label("Installed", systemImage: "checkmark.circle.fill").font(.system(size: 12, weight: .medium)).foregroundStyle(.green)

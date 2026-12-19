@@ -9,6 +9,17 @@ body:
       description: What you did, what you expected and what happened instead.
     validations:
       required: true
+  - type: dropdown
+    id: used
+    attributes:
+      label: What you used
+      options:
+        - The Hushbat Open app from this repository
+        - The hushbat command-line tool
+        - The packages in an app of my own
+        - The Hushbat app
+    validations:
+      required: true
   - type: input
     id: version
     attributes:
@@ -43,6 +54,7 @@ body:
         - Keyboard shortcut
         - Middle mouse, held
         - Middle mouse, double-click (hands-free)
+        - Not with a shortcut (command line)
     validations:
       required: true
   - type: dropdown

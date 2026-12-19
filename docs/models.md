@@ -30,6 +30,8 @@ The NVIDIA Open Model License is not an open-source licence. Read it before you 
 
 ## How to pick
 
+In the app, the first two are the radio buttons in the model list and Parakeet Ultra is the tick box below them. On the command line they are `--engine` and `--final-text`.
+
 **You speak English and want the fastest live text.** Install `streaming`. It is the smallest download and the quickest to answer. Its text is plain: little punctuation.
 
 **You speak English and want clean final text.** Install `streaming` and `final`. You see Nemotron's live text while you talk; when you let go, Parakeet Ultra reads the whole clip once and writes the text that is kept. In code this is `FinalTextModel.parakeetUltra`; on the command line it is `--final-text`.
