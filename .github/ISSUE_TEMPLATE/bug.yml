@@ -1,0 +1,63 @@
+name: Bug
+description: Dictation did something wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit you built from, or the version of the app you saw it in.
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS
+      placeholder: MacBook Pro M3 Pro, 18 GB, macOS 26.2
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App you were dictating into
+      placeholder: Safari 26, a text field on a web page
+    validations:
+      required: true
+  - type: input
+    id: audio
+    attributes:
+      label: Microphone or headset
+      placeholder: Built-in microphone
+  - type: dropdown
+    id: start
+    attributes:
+      label: How you started the dictation
+      options:
+        - Keyboard shortcut
+        - Middle mouse, held
+        - Middle mouse, double-click (hands-free)
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: Speech model
+      options:
+        - Streaming (live text)
+        - Streaming with Parakeet Ultra final text
+        - Whisper
+    validations:
+      required: true
+  - type: checkboxes
+    id: repeat
+    attributes:
+      label: Does it happen every time?
+      options:
+        - label: Yes, I can repeat it
