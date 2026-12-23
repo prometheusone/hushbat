@@ -1,5 +1,6 @@
 import Carbon
 import CoreGraphics
+import HushbatDictationCore
 import Testing
 @testable import HushbatDictationKit
 
@@ -43,7 +44,7 @@ import Testing
 func repeatsOfTheHeldShortcutKeyDoNotBlockThePasteButOtherTypingDoes() throws {
     let keys = GlobalShortcut()
     var baseline: UInt64?
-    keys.onPress = { true }
+    keys.onPress = { .started }
     keys.onReleaseAt = { _ in baseline = keys.interactionRevision; keys.recordingEnded() }
     func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags, repeating: Bool = false) throws -> CGEvent {
         let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
@@ -65,4 +66,54 @@ func repeatsOfTheHeldShortcutKeyDoNotBlockThePasteButOtherTypingDoes() throws {
     _ = keys.handle(.keyDown, try key(0, down: true, flags: []))
     #expect(keys.interactionRevision == frozen + 1)
     #expect(keys.interaction(after: frozen) == .key)
+}
+
+/// While speech cannot start, the app refuses the press and says so itself. The app in
+/// front must then see nothing of that press: iTerm pastes the clipboard on a middle click.
+@Test(.enabled(if: !IsSecureEventInputEnabled())) @MainActor
+func aRefusedPressOfTheControlNeverReachesTheAppInFront() throws {
+    let keys = GlobalShortcut()
+    var answer = GlobalShortcut.PressAnswer.refused
+    var presses = 0
+    keys.onPress = { presses += 1; return answer }
+    func mouse(_ type: CGEventType, button: CGMouseButton = .center) throws -> CGEvent {
+        try #require(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: button))
+    }
+    func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags, repeating: Bool = false) throws -> CGEvent {
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down))
+        event.flags = flags
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: repeating ? 1 : 0)
+        return event
+    }
+    let chord: CGEventFlags = [.maskControl, .maskAlternate]
+
+    // Refused: the click, its drag and its release are all swallowed.
+    #expect(keys.handle(.otherMouseDown, try mouse(.otherMouseDown)) == nil)
+    #expect(keys.handle(.otherMouseDragged, try mouse(.otherMouseDragged)) == nil)
+    #expect(keys.handle(.otherMouseUp, try mouse(.otherMouseUp)) == nil)
+    #expect(presses == 1)
+    // The same for the keyboard shortcut, with the repeats of a key that is held.
+    #expect(keys.handle(.keyDown, try key(49, down: true, flags: chord)) == nil)
+    #expect(keys.handle(.keyDown, try key(49, down: true, flags: chord, repeating: true)) == nil)
+    #expect(keys.handle(.keyUp, try key(49, down: false, flags: chord)) == nil)
+    #expect(presses == 2)
+
+    // Not a press for the app to answer: every event goes on, as before.
+    answer = .passed
+    #expect(keys.handle(.otherMouseDown, try mouse(.otherMouseDown)) != nil)
+    #expect(keys.handle(.otherMouseUp, try mouse(.otherMouseUp)) != nil)
+    #expect(keys.handle(.keyDown, try key(49, down: true, flags: chord)) != nil)
+    #expect(keys.handle(.keyUp, try key(49, down: false, flags: chord)) != nil)
+
+    // A release that never arrived after a refusal must not swallow the release that
+    // ends the next dictation, or the microphone would stay open.
+    keys.configuration = ActivationConfiguration(keyboard: nil, mouse: try MouseBinding(button: 2, behavior: .hold))
+    answer = .refused
+    #expect(keys.handle(.otherMouseDown, try mouse(.otherMouseDown)) == nil)
+    answer = .started
+    var released = 0
+    keys.onReleaseAt = { _ in released += 1; keys.recordingEnded() }
+    #expect(keys.handle(.otherMouseDown, try mouse(.otherMouseDown)) == nil)
+    #expect(keys.handle(.otherMouseUp, try mouse(.otherMouseUp)) == nil)
+    #expect(released == 1)
 }

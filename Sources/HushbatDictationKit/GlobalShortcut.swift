@@ -124,8 +124,13 @@ public final class GlobalShortcut {
         case awaitingMouseRelease(Int)
     }
     private var recorder: Recorder = .idle
-    /// The mouse button whose press was refused for secure input; its drags and release are swallowed too.
-    private var refusedButton: Int?
+    /// The control whose press was refused and swallowed. Its repeats, drags and release
+    /// are swallowed too, so the app in front never sees half a click or half a key press.
+    private enum Refused: Equatable {
+        case button(Int)
+        case key(UInt16)
+    }
+    private var refused: Refused?
 
     /// Desired configuration. An accepted gesture retains its own immutable binding.
     public var configuration: ActivationConfiguration = .default
@@ -134,7 +139,17 @@ public final class GlobalShortcut {
         get { HoldShortcut.allCases.first { configuration.keyboard?.chord == KeyboardChord(legacy: $0) } ?? .controlOptionSpace }
         set { configuration = ActivationConfiguration(keyboard: KeyboardBinding(chord: KeyboardChord(legacy: newValue)), mouse: configuration.mouse) }
     }
-    public var onPress: (() -> Bool)?
+    /// What the app did with a press of the dictation control.
+    public enum PressAnswer: Sendable {
+        /// A dictation began. The control belongs to it until release.
+        case started
+        /// Nothing began and the app told the person why. The press is swallowed with its
+        /// release, so the app in front does not act on it (iTerm pastes on a middle click).
+        case refused
+        /// Not a press to answer here. The event goes on to the app in front.
+        case passed
+    }
+    public var onPress: (() -> PressAnswer)?
     public var onRelease: (() -> Void)?
     /// Physical input time is diagnostic; audio stop acceptance determines the cutoff.
     public var onReleaseAt: ((UInt64?) -> Void)?
@@ -215,7 +230,7 @@ public final class GlobalShortcut {
     public func stop() {
         revision.advance(.monitoringRestarted)
         pointerTap?.stop(); pointerTap = nil
-        refusedButton = nil
+        refused = nil
         let owned = gesture.reset()
         doubleClickTask?.cancel(); doubleClickTask = nil
         cancelShortcutRecording()
@@ -236,6 +251,7 @@ public final class GlobalShortcut {
     func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             revision.advance(.monitoringInterrupted)
+            refused = nil
             let owned = gesture.ownsCapture
             gesture.resumeAfterMissedEvents(controlStillDown: gesture.binding.map(Self.isDown) ?? false)
             doubleClickTask?.cancel(); doubleClickTask = nil
@@ -255,12 +271,14 @@ public final class GlobalShortcut {
             let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
             let input = ActivationGesture.Input.mouse(button)
             if type == .otherMouseDragged {
-                if gesture.owns(input) || button == refusedButton { return nil }
+                if gesture.owns(input) || refused == .button(button) { return nil }
                 revision.advance(.drag)
                 if case .awaitingMouseRelease(let owned) = recorder, button == owned { return nil }
                 return Unmanaged.passUnretained(event)
             }
             if type == .otherMouseDown {
+                // A release that never arrived must not swallow the release of this press.
+                if refused == .button(button) { refused = nil }
                 if !gesture.absorbs(input) { revision.advance(.click) }
                 if press(input, event: event) { return nil }
                 if case .awaitingMouseRelease(let owned) = recorder, button == owned { return nil }
@@ -271,7 +289,7 @@ public final class GlobalShortcut {
                 }
                 return Unmanaged.passUnretained(event)
             }
-            if button == refusedButton { refusedButton = nil; return nil }
+            if refused == .button(button) { refused = nil; return nil }
             if release(input, event: event) { return nil }
             if case .awaitingMouseRelease(let owned) = recorder, button == owned { recorder = .idle; return nil }
             return Unmanaged.passUnretained(event)
@@ -281,6 +299,7 @@ public final class GlobalShortcut {
         let modifiers = Self.modifiers(event.flags)
         let input = ActivationGesture.Input.key(code, modifiers)
         if type == .keyUp {
+            if refused == .key(code) { refused = nil; return nil }
             if release(input, event: event) { return nil }
             if case .awaitingRelease(let owned) = recorder, code == owned { recorder = .idle; return nil }
             return Unmanaged.passUnretained(event)
@@ -288,6 +307,11 @@ public final class GlobalShortcut {
         if type == .flagsChanged {
             if gesture.modifiersChanged(modifiers) { notifyRelease(at: hostTime(of: event)); notifyMode() }
             return Unmanaged.passUnretained(event)
+        }
+        if refused == .key(code) {
+            // Repeats of a refused key reach no app. A fresh press of it is a new question.
+            if event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return nil }
+            refused = nil
         }
         if !gesture.absorbs(input) { revision.advance(.key) }
         if code == 53 {
@@ -335,11 +359,15 @@ public final class GlobalShortcut {
             // The refused press is swallowed with its release, so it never triggers the
             // app's own action for the control (iTerm pastes on a middle click).
             if let refusal = SecureInput.current().refusal(destination: front) {
-                if case .mouse(let button) = input { refusedButton = button }
+                refuse(input)
                 onSecureInputRefusal?(refusal.title, refusal.detail)
                 return true
             }
-            guard onPress?() == true else { return false }
+            switch onPress?() ?? .passed {
+            case .started: break
+            case .refused: refuse(input); return true
+            case .passed: return false
+            }
             gesture.begin(binding, at: now, doubleClickInterval: NSEvent.doubleClickInterval)
             onActivationAccepted?(binding.kind)
         case .consume: break
@@ -352,6 +380,13 @@ public final class GlobalShortcut {
         }
         notifyMode()
         return true
+    }
+
+    private func refuse(_ input: ActivationGesture.Input) {
+        switch input {
+        case .mouse(let button): refused = .button(button)
+        case .key(let code, _): refused = .key(code)
+        }
     }
 
     private func release(_ input: ActivationGesture.Input, event: CGEvent) -> Bool {

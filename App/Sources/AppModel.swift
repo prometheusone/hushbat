@@ -92,7 +92,7 @@ final class AppModel {
             settings.speech = Settings.firstRecognizer(installed: installed, suggested: suggested)
         }
         keys.configuration = settings.activation
-        keys.onPress = { [weak self] in self?.press() ?? false }
+        keys.onPress = { [weak self] in self?.press() ?? .passed }
         keys.onReleaseAt = { [weak self] time in self?.release(at: time) }
         keys.onCancel = { [weak self] in self?.cancel() ?? false }
         keys.onMouseModeChanged = { [weak self] mode in self?.handsFreeChanged(mode == .handsFree) }
@@ -293,25 +293,27 @@ final class AppModel {
 
     // MARK: One dictation
 
-    private func press() -> Bool {
+    private func press() -> GlobalShortcut.PressAnswer {
         guard lifecycle.state == .ready else {
-            // A press while a dictation runs belongs to that dictation; anything else gets a reason.
-            if !isDictating, !readiness.isReady { notify(readiness.title, readiness.detail(instruction: settings.instruction)) }
-            return false
+            // A press while a dictation runs belongs to that dictation; anything else gets a
+            // reason, and the press is then kept from the app in front.
+            guard !isDictating, !readiness.isReady else { return .passed }
+            notify(readiness.title, readiness.detail(instruction: settings.instruction))
+            return .refused
         }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             notify("Allow the microphone", "Open Hushbat Open from the menu bar and allow it there.")
             showWindow()
-            return false
+            return .passed
         }
-        guard let id = lifecycle.start() else { return false }
+        guard let id = lifecycle.start() else { return .passed }
         noticeTask?.cancel()
         let origin = FocusSnapshot.Application.current().map(FocusOrigin.init)
         if let origin { Task { await origin.rememberWindow() } }
         bars = []
         session = Session(id: id, origin: origin, run: Task { await run(id) })
         show(.listening(text: "", handsFree: false))
-        return true
+        return .started
     }
 
     private func release(at hostTime: UInt64?) {

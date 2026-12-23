@@ -368,7 +368,7 @@ public enum InsertionOutcome: Equatable, Sendable {
 /// The key that types "v" with Command held in the active keyboard layout.
 /// Key code 9 is V only where V keeps its QWERTY position. On Dvorak, bépo or
 /// Colemak-DH that key is another letter, so Command with it is another command.
-enum PasteKey {
+public enum PasteKey {
     static let qwerty: CGKeyCode = 9
 
     /// `letter` gives what a key types with Command held, or nil when unknown.
@@ -380,7 +380,7 @@ enum PasteKey {
 
     /// Reads the keyboard layout, not the input method in front of it, so a
     /// Japanese or Chinese input method still resolves through its Latin layout.
-    @MainActor static func current() -> CGKeyCode {
+    @MainActor public static func current() -> CGKeyCode {
         guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let property = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return qwerty }
         let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
