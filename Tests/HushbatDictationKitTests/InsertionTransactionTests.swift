@@ -102,6 +102,24 @@ private final class ClipboardFixture: InsertionClipboardBackend, @unchecked Send
     #expect(board.observation.contents == original)
 }
 
+@Test @MainActor func normalizationAfterStagingBlocksDispatchAndRestoresClipboard() async throws {
+    let board = ClipboardFixture()
+    let original = board.observation.contents
+    let selection = NSRange(location: 2, length: 1)
+    let snapshot = try EditorTextSnapshot.capture(value: "éAB", selection: selection).get()
+    let fixture = DestinationFixture()
+    let destination = InsertionDestination(appName: "Fixture editor", opaque: false,
+        claim: { nil }, validate: {
+            let current = board.observation.writes == 0 ? "éAB" : "e\u{301}AB"
+            return snapshot.change(value: current, selection: selection)
+        }, immediateFailure: { nil }, preparePaste: { { fixture.posted += 1 } }, acknowledged: { _ in true })
+    let result = await TextInsertion.insert("Z", destination: destination, clipboard: InsertionClipboard(backend: board))
+    #expect(result == .manual(.textChanged))
+    #expect(fixture.posted == 0)
+    #expect(board.observation.writes == 2)
+    #expect(board.observation.contents == original)
+}
+
 @Test @MainActor func slowSnapshotBackendDoesNotRunOnTheInputExecutor() async throws {
     let board = ClipboardFixture(readDelay: 0.05)
     let transaction = InsertionClipboard(backend: board)
@@ -179,6 +197,23 @@ private final class ClipboardFixture: InsertionClipboardBackend, @unchecked Send
     #expect(await !clipboard.hasPendingRecovery)
 }
 
+@Test @MainActor func copyDuringLastSecurityCheckCannotBecomeThePaste() async {
+    let board = ClipboardFixture()
+    let clipboard = InsertionClipboard(backend: board)
+    let fixture = DestinationFixture()
+    let destination = InsertionDestination(appName: "Fixture editor", opaque: false,
+        claim: { nil }, validate: { nil }, immediateFailure: {
+            board.userCopies("new user clipboard")
+            return nil
+        }, preparePaste: { { fixture.posted += 1 } }, acknowledged: { _ in true })
+    let result = await TextInsertion.insert("dictation", destination: destination, clipboard: clipboard)
+    #expect(result == .manual(.clipboardChanged))
+    #expect(fixture.posted == 0)
+    #expect(board.observation.contents == .init(items: [["public.utf8-plain-text": Data("new user clipboard".utf8)]]))
+    #expect(board.observation.writes == 1)
+    #expect(await !clipboard.hasPendingRecovery)
+}
+
 @Test @MainActor func userClipboardChangeAfterPasteIsPreservedWithoutBlockingFutureWork() async {
     let board = ClipboardFixture()
     let clipboard = InsertionClipboard(backend: board)
@@ -243,4 +278,48 @@ private final class ClipboardFixture: InsertionClipboardBackend, @unchecked Send
     if case .changed = result {} else { Issue.record("The insertion adopted an external writer's generation") }
     #expect(board.string(forType: .string) == "authored intervening copy")
     #expect(board.changeCount > originalCount)
+}
+
+/// The real pasteboard must accept the marker types, or every paste would fail.
+@Test @MainActor func stagedDictationIsMarkedTransientAndTheOriginalComesBackUnmarked() {
+    let name = "localflow-authored-test-" + UUID().uuidString
+    let board = NSPasteboard(name: .init(name))
+    defer { board.releaseGlobally() }
+    board.clearContents()
+    #expect(board.setString("authored original", forType: .string))
+    let adapter = SystemInsertionClipboard(pasteboardName: name)
+    let original = ClipboardContents(items: [[NSPasteboard.PasteboardType.string.rawValue: Data("authored original".utf8)]])
+
+    guard case .written(let owned) = adapter.replace(with: .staged("authored dictation"), expecting: board.changeCount) else {
+        Issue.record("The pasteboard refused the staged dictation"); return
+    }
+    let types = Set((board.pasteboardItems?.first?.types ?? []).map(\.rawValue))
+    #expect(board.string(forType: .string) == "authored dictation")
+    #expect(types.isSuperset(of: ClipboardContents.transientMarkers))
+
+    guard case .written = adapter.replace(with: original, expecting: owned) else {
+        Issue.record("The original clipboard was not restored"); return
+    }
+    let restored = Set((board.pasteboardItems?.first?.types ?? []).map(\.rawValue))
+    #expect(board.string(forType: .string) == "authored original")
+    #expect(restored.isDisjoint(with: ClipboardContents.transientMarkers))
+}
+
+
+@Test func pasteKeyFollowsTheLetterAndFallsBackToTheQwertyPosition() {
+    let qwerty: [CGKeyCode: String] = [9: "v", 47: "."]
+    let dvorak: [CGKeyCode: String] = [9: "k", 47: "v"]
+    // "Dvorak - QWERTY ⌘" types Dvorak, and QWERTY while Command is held.
+    let dvorakQwertyCommand: [CGKeyCode: String] = [9: "v", 47: "."]
+    let noLatinLetters: [CGKeyCode: String] = [9: "м", 47: "ю"]
+    #expect(PasteKey.code { qwerty[$0] } == 9)
+    #expect(PasteKey.code { dvorak[$0] } == 47)
+    #expect(PasteKey.code { dvorakQwertyCommand[$0] } == 9)
+    #expect(PasteKey.code { noLatinLetters[$0] } == 9)
+    #expect(PasteKey.code { _ in nil } == 9)
+}
+
+/// Whatever layout this Mac uses, the chosen key is one a keyboard has.
+@Test @MainActor func pasteKeyReadsTheActiveLayoutWithoutFailing() {
+    #expect((0...50).contains(Int(PasteKey.current())))
 }

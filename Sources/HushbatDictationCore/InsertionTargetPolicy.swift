@@ -66,7 +66,7 @@ public enum EditorTargetSemantics: Equatable, Sendable {
 
 /// Known text facts stay guarded even when an editor cannot supply complete readback.
 public struct EditorTextSnapshot: Equatable, Sendable {
-    private enum State: Equatable, Sendable {
+    private enum State: Sendable {
         case readable(value: String, selection: NSRange)
         case opaque(value: String?, selection: NSRange?)
         case terminal
@@ -74,19 +74,26 @@ public struct EditorTextSnapshot: Equatable, Sendable {
     private let state: State
     private init(_ state: State) { self.state = state }
 
+    /// AX reports UTF-16 offsets. Converting an NSRange alone can still
+    /// admit a split surrogate pair or half of a displayed character.
+    private static func valid(_ selection: NSRange, in value: String?) -> Bool {
+        guard selection.location >= 0, selection.length >= 0,
+              selection.length < NSNotFound - selection.location else { return false }
+        guard let value else { return true }
+        let end = selection.location + selection.length
+        guard end <= value.utf16.count else { return false }
+        let start = String.Index(utf16Offset: selection.location, in: value)
+        guard start.samePosition(in: value) != nil else { return false }
+        return selection.length == 0 || String.Index(utf16Offset: end, in: value).samePosition(in: value) != nil
+    }
+
     public static func capture(value: String?, selection: NSRange?, semantics: EditorTargetSemantics = .textEditor) -> Result<Self, InsertionFallbackReason> {
         // A terminal's output and selection may move without user interaction.
         // FocusSnapshot instead requires its focused element and input revision.
         if semantics == .terminal { return .success(Self(.terminal)) }
         if let selection {
-            guard selection.location != NSNotFound, selection.location >= 0, selection.length >= 0 else {
-                return .failure(.invalidSelection)
-            }
+            guard valid(selection, in: value) else { return .failure(.invalidSelection) }
             if let value {
-                let count = (value as NSString).length
-                guard selection.location <= count, selection.length <= count - selection.location else {
-                    return .failure(.invalidSelection)
-                }
                 return .success(Self(.readable(value: value, selection: selection)))
             }
         }
@@ -102,21 +109,56 @@ public struct EditorTextSnapshot: Equatable, Sendable {
         return false
     }
 
-    public func change(value: String?, selection: NSRange?) -> InsertionFallbackReason? {
-        let (oldValue, oldSelection): (String?, NSRange?) = switch state {
+    private var facts: (value: String?, selection: NSRange?) {
+        switch state {
         case .readable(let original, let range): (original, range)
         case .opaque(let original, let range): (original, range)
         case .terminal: (nil, nil)
         }
-        if let oldValue, oldValue != value { return .textChanged }
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        let a = lhs.facts, b = rhs.facts
+        guard lhs.isTerminal == rhs.isTerminal, lhs.isOpaque == rhs.isOpaque,
+              a.selection == b.selection else { return false }
+        if let first = a.value, let second = b.value { return first.utf16.elementsEqual(second.utf16) }
+        return a.value == nil && b.value == nil
+    }
+
+    public func change(value: String?, selection: NSRange?) -> InsertionFallbackReason? {
+        if isTerminal { return nil }
+        let (oldValue, oldSelection) = facts
+        // Canonically equivalent strings can select different words at
+        // identical UTF-16 offsets. Require the exact captured code units.
+        if let oldValue {
+            guard let value, oldValue.utf16.elementsEqual(value.utf16) else { return .textChanged }
+        }
         if let oldSelection, oldSelection != selection { return .selectionChanged }
+        // Previously missing facts may now expose an invalid range.
+        if isOpaque, let selection, !Self.valid(selection, in: value) { return .invalidSelection }
         return nil
+    }
+
+    /// An editor can start reporting text or a selection after focus settles.
+    /// Keep each newly observed fact for the remaining checks. Later evidence
+    /// cannot establish the original replacement, so readback stays unverified.
+    public mutating func revalidate(value: String?, selection: NSRange?) -> InsertionFallbackReason? {
+        if let reason = change(value: value, selection: selection) { return reason }
+        if case .opaque = state { self = Self(.opaque(value: value, selection: selection)) }
+        return nil
+    }
+
+    /// Some editors report pasted line endings as CRLF.
+    public static func matchesReadback(_ value: String, expected: String) -> Bool {
+        let actual = value.replacingOccurrences(of: "\r\n", with: "\n")
+        let wanted = expected.replacingOccurrences(of: "\r\n", with: "\n")
+        return actual.utf16.elementsEqual(wanted.utf16)
     }
 
     public func expectedValue(replacingWith text: String) -> String? {
         guard case .readable(let value, let selection) = state else { return nil }
         let result = (value as NSString).replacingCharacters(in: selection, with: text)
-        return result.replacingOccurrences(of: "\r\n", with: "\n") == value.replacingOccurrences(of: "\r\n", with: "\n") ? nil : result
+        return Self.matchesReadback(value, expected: result) ? nil : result
     }
 }
 
