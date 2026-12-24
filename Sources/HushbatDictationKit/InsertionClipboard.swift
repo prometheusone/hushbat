@@ -4,6 +4,13 @@ import HushbatDictationCore
 /// Values only: pasteboard items and their lazy providers never cross executors.
 struct ClipboardContents: Equatable, Sendable {
     let items: [[String: Data]]
+    /// Universal Clipboard offers an ordinary copy to the person's other Apple devices.
+    /// Text that is on the board for one paste is kept from them. A snapshot of what the
+    /// person copied is always ordinary: macOS does not tell whether the original was kept
+    /// to this Mac.
+    var staysOnThisMac = false
+
+    var options: NSPasteboard.ContentsOptions { staysOnThisMac ? .currentHostOnly : [] }
 
     /// Clipboard managers that follow nspasteboard.org leave an item carrying
     /// these types out of their history. The text is on the board for one paste.
@@ -13,7 +20,7 @@ struct ClipboardContents: Equatable, Sendable {
     static func staged(_ text: String) -> Self {
         var item = [NSPasteboard.PasteboardType.string.rawValue: Data(text.utf8)]
         for marker in transientMarkers { item[marker] = Data() }
-        return .init(items: [item])
+        return .init(items: [item], staysOnThisMac: true)
     }
 }
 
@@ -64,10 +71,10 @@ struct SystemInsertionClipboard: InsertionClipboardBackend {
             items.append(item)
         }
         guard board.changeCount == count else { return .changed }
-        let cleared = board.clearContents()
+        let cleared = board.prepareForNewContents(with: contents.options)
         guard items.isEmpty || board.writeObjects(items) else { return .failed(cleared) }
         afterWrite()
-        // writeObjects fills the generation obtained from clearContents; it
+        // writeObjects fills the generation obtained just before; it
         // does not grant ownership of a later generation from another writer.
         guard board.changeCount == cleared else { return .changed }
         return .written(cleared)

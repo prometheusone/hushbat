@@ -21,6 +21,15 @@ import Testing
     #expect(!next.isCurrent)
 }
 
+@Test @MainActor func leavingTheMacStopsAPasteThatIsBeingPrepared() {
+    let keys = GlobalShortcut()
+    let baseline = keys.interactionRevision
+    let frozen = FocusSnapshot.InteractionGuard(revision: baseline, currentRevision: { keys.interactionRevision })
+    #expect(frozen.isCurrent)
+    keys.personLeft()
+    #expect(!frozen.isCurrent && keys.interaction(after: baseline) == .personLeft)
+}
+
 @Test func skippedPasteCanNameTheFirstInputAfterItsBaseline() {
     let revision = InteractionRevision()
     revision.advance(.click)

@@ -29,7 +29,7 @@ final class InteractionRevision: Sendable {
 
 /// What advanced the interaction revision, kept so a skipped paste can say why.
 public enum InteractionKind: Sendable {
-    case key, click, drag, monitoringInterrupted, monitoringRestarted
+    case key, click, drag, monitoringInterrupted, monitoringRestarted, personLeft
     public var label: String {
         switch self {
         case .key: "a key press"
@@ -37,6 +37,7 @@ public enum InteractionKind: Sendable {
         case .drag: "a mouse drag"
         case .monitoringInterrupted: "macOS paused \(LocalFlowProfile.displayName)'s input monitoring"
         case .monitoringRestarted: "\(LocalFlowProfile.displayName)'s input monitoring restarted"
+        case .personLeft: "the Mac being locked, going to sleep or changing user"
         }
     }
 }
@@ -172,6 +173,8 @@ public final class GlobalShortcut {
     /// Paste events stamped by LocalFlow must not look like a user editing the destination.
     public static let syntheticEventUserData: Int64 = 0x4C4F43414C464C4F
     public var interactionRevision: UInt64 { revision.current }
+    /// Nobody is at the Mac any more. A paste that is being prepared stops at its next check.
+    public func personLeft() { revision.advance(.personLeft) }
     /// The first thing that advanced the revision after `baseline`, if still known.
     public func interaction(after baseline: UInt64) -> InteractionKind? { revision.first(after: baseline) }
 

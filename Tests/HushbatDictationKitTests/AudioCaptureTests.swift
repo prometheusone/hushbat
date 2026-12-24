@@ -206,6 +206,89 @@ func explicitChannelIgnoresLouderNeighbour(interleaved: Bool) throws {
     #expect(abs(rms - 0.1 / sqrt(2)) < 0.001)
 }
 
+/// Independent inputs, as USB interfaces deliver them. `gains` gives each input's amplitude per 50 ms.
+private func recordInputs(_ count: Int, channel: AudioInputChannel = .automatic, interleaved: Bool = false,
+                          pieces: Int, gains: (Int) -> [Float]) throws -> [Float] {
+    let layout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | UInt32(count))!
+    let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, interleaved: interleaved, channelLayout: layout)
+    let converter = try LiveAudioConverter(format: format, channel: channel)
+    let audio = LiveAudioBuffer()
+    // The microphone delivers 100 ms at a time, so a sound can start in the middle of a buffer.
+    for block in 0..<(pieces / 2) {
+        let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_800)!
+        pcm.frameLength = 4_800
+        for frame in 0..<4_800 {
+            let gain = gains(block * 2 + frame / 2_400)
+            let wave = Float(sin(Double(block * 4_800 + frame) * 2 * .pi * 440 / 48_000))
+            for input in 0..<count {
+                pcm.floatChannelData![interleaved ? 0 : input][interleaved ? frame * count + input : frame] = wave * gain[input]
+            }
+        }
+        converter.append(pcm, to: audio)
+    }
+    converter.finish(into: audio)
+    #expect(audio.snapshot().samples.count == pieces * 800, "Time was lost or repeated")
+    return audio.snapshot().samples
+}
+
+/// The amplitude in each 50 ms, measured away from the edges, where the sample rate conversion smooths a jump.
+private func amplitudes(_ samples: [Float]) -> [Float] {
+    stride(from: 0, to: samples.count, by: 800).map { start in
+        let part = samples[(start + 100)..<min(start + 700, samples.count)]
+        return sqrt(part.reduce(0) { $0 + $1 * $1 } / Float(part.count)) * Float(2).squareRoot()
+    }
+}
+
+private func close(_ value: Float, _ expected: Float) -> Bool { abs(value - expected) <= max(0.000_2, expected * 0.1) }
+
+/// A Focusrite Scarlett Solo has the voice on input 1 and the Mac's own sound on inputs 3 and 4.
+@Test(arguments: [false, true])
+func automaticKeepsAQuietVoiceWhenAnotherInputIsLouderForAMoment(interleaved: Bool) throws {
+    let heard = amplitudes(try recordInputs(4, interleaved: interleaved, pieces: 40) { [0.02, 0, (16..<22).contains($0) ? 0.3 : 0, 0] })
+    #expect(heard.allSatisfy { close($0, 0.02) }, "\(heard)")
+}
+
+/// The Mac's sound comes first. It either goes on under the voice or has just stopped.
+@Test(arguments: [(Float(0.1), Float(0.05)), (0, 0.02)])
+func automaticMovesToALowerInputAndKeepsTheStartOfTheVoice(soundUnderVoice: Float, voice: Float) throws {
+    let heard = amplitudes(try recordInputs(4, pieces: 40) { $0 < 11 ? [0, 0, 0.3, 0.3] : [voice, 0, soundUnderVoice, soundUnderVoice] })
+    #expect(heard.prefix(11).allSatisfy { close($0, 0.3) }, "\(heard)")
+    #expect(heard.dropFirst(11).allSatisfy { close($0, voice) }, "\(heard)")
+}
+
+/// -62 dBFS is the noise of a preamp with nothing in it. -55 is a noisy one, heard before the voice and in its pauses.
+@Test(arguments: [Float(-62), -55])
+func automaticDoesNotTakeTheNoiseOfALowerInputForAVoice(noiseLevel: Float) throws {
+    let noise = powf(10, noiseLevel / 20) * Float(2).squareRoot()
+    let voice = powf(10, -30 / 20) * Float(2).squareRoot()
+    let speaking = { (piece: Int) in (7..<15).contains(piece) || piece >= 23 }
+    let heard = amplitudes(try recordInputs(4, pieces: 40) { [noise, speaking($0) ? voice : 0, 0, 0] })
+    for piece in 7..<40 { #expect(close(heard[piece], speaking(piece) ? voice : 0), "\(piece): \(heard[piece])") }
+}
+
+/// A lower input more than 20 dB below the one in use is another voice's echo, not the voice.
+@Test func automaticStaysWithAVoiceTwentyDecibelsAboveALowerInput() throws {
+    let heard = amplitudes(try recordInputs(4, pieces: 40) { $0 < 10 ? [0, 0.3, 0, 0] : [0.02, 0.3, 0, 0] })
+    #expect(heard.allSatisfy { close($0, 0.3) }, "\(heard)")
+}
+
+/// Microphones with one or two channels keep following the louder channel, buffer by buffer.
+@Test func oneAndTwoChannelMicrophonesFollowTheLouderChannel() throws {
+    let one = amplitudes(try recordInputs(1, pieces: 40) { [$0 < 20 ? 0.02 : 0.3] })
+    #expect(one.enumerated().allSatisfy { close($1, $0 < 20 ? 0.02 : 0.3) }, "\(one)")
+    let two = amplitudes(try recordInputs(2, pieces: 40) { [0.02, (16..<22).contains($0) ? 0.3 : 0] })
+    #expect(two.enumerated().allSatisfy { close($1, (16..<22).contains($0) ? 0.3 : 0.02) }, "\(two)")
+}
+
+@Test(arguments: [1, 3])
+func anInputChosenByHandNeverChanges(number: Int) throws {
+    let heard = amplitudes(try recordInputs(4, channel: .number(number), pieces: 40) {
+        [$0 < 20 ? 0.02 : 0.3, 0, $0 < 20 ? 0.3 : 0.02, 0]
+    })
+    let first: Float = number == 1 ? 0.02 : 0.3, second: Float = number == 1 ? 0.3 : 0.02
+    #expect(heard.enumerated().allSatisfy { close($1, $0 < 20 ? first : second) }, "\(heard)")
+}
+
 @Test(arguments: [0, 3])
 func unavailableExplicitChannelIsRejected(number: Int) {
     let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: false)!

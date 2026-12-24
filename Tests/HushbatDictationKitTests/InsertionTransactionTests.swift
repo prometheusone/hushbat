@@ -120,6 +120,37 @@ private final class ClipboardFixture: InsertionClipboardBackend, @unchecked Send
     #expect(board.observation.contents == original)
 }
 
+@Test @MainActor func aPasswordFieldThatAppearsBeforeThePasteGetsNothing() async {
+    // The first two checks see an ordinary field; the last one, with the text staged, does not.
+    for secureFrom in 1...3 {
+        let board = ClipboardFixture()
+        let original = board.observation.contents
+        let fixture = DestinationFixture()
+        let destination = InsertionDestination(appName: "Fixture editor", opaque: false,
+            claim: { nil }, validate: {
+                await MainActor.run {
+                    fixture.validations += 1
+                    return fixture.validations >= secureFrom ? .secureInput : nil
+                }
+            }, immediateFailure: { nil }, preparePaste: { { fixture.posted += 1 } }, acknowledged: { _ in true })
+        let result = await TextInsertion.insert("dictation", destination: destination, clipboard: InsertionClipboard(backend: board))
+        #expect(result == .manual(.secureInput))
+        #expect(fixture.posted == 0 && fixture.validations == secureFrom)
+        #expect(board.observation.contents == original)
+    }
+}
+
+@Test @MainActor func whatWasCopiedWhileSpeakingIsBackOnTheClipboardAfterThePaste() async {
+    let board = ClipboardFixture()
+    board.userCopies("copied while transcribing")
+    let copied = board.observation.contents
+    let destination = DestinationFixture()
+    let result = await TextInsertion.insert("dictation", destination: destination.destination,
+                                          clipboard: InsertionClipboard(backend: board))
+    #expect(result == .inserted("Fixture editor") && destination.posted == 1)
+    #expect(board.observation.contents == copied)
+}
+
 @Test @MainActor func slowSnapshotBackendDoesNotRunOnTheInputExecutor() async throws {
     let board = ClipboardFixture(readDelay: 0.05)
     let transaction = InsertionClipboard(backend: board)
@@ -280,6 +311,21 @@ private final class ClipboardFixture: InsertionClipboardBackend, @unchecked Send
     #expect(board.changeCount > originalCount)
 }
 
+/// macOS does not report the choice back, so this checks what is asked of the pasteboard:
+/// the dictation stays on this Mac, and what the person had copied is an ordinary copy again.
+@Test @MainActor func onlyTheStagedDictationIsKeptFromOtherDevices() async throws {
+    let board = ClipboardFixture()
+    let clipboard = InsertionClipboard(backend: board)
+    let ticket = try await clipboard.prepare().get()
+    let owned = try await clipboard.stage("authored dictation", ticket: ticket).get()
+    #expect(owned == 11)
+    #expect(board.observation.contents.options == .currentHostOnly)
+    #expect(await clipboard.restore(ticket) == .restored)
+    #expect(board.changeCount() == 12)
+    #expect(board.observation.contents == .init(items: [["public.utf8-plain-text": Data("original clipboard".utf8)]]))
+    #expect(board.observation.contents.options == [])
+}
+
 /// The real pasteboard must accept the marker types, or every paste would fail.
 @Test @MainActor func stagedDictationIsMarkedTransientAndTheOriginalComesBackUnmarked() {
     let name = "localflow-authored-test-" + UUID().uuidString
@@ -290,9 +336,11 @@ private final class ClipboardFixture: InsertionClipboardBackend, @unchecked Send
     let adapter = SystemInsertionClipboard(pasteboardName: name)
     let original = ClipboardContents(items: [[NSPasteboard.PasteboardType.string.rawValue: Data("authored original".utf8)]])
 
-    guard case .written(let owned) = adapter.replace(with: .staged("authored dictation"), expecting: board.changeCount) else {
+    let before = board.changeCount
+    guard case .written(let owned) = adapter.replace(with: .staged("authored dictation"), expecting: before) else {
         Issue.record("The pasteboard refused the staged dictation"); return
     }
+    #expect(owned == before + 1 && board.changeCount == owned)
     let types = Set((board.pasteboardItems?.first?.types ?? []).map(\.rawValue))
     #expect(board.string(forType: .string) == "authored dictation")
     #expect(types.isSuperset(of: ClipboardContents.transientMarkers))

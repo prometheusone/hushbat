@@ -214,7 +214,8 @@ public actor SpeechRecognition {
                 try await speech.transcribe(audioArray: samples, decodeOptions: DecodingOptions(
                     task: .transcribe, language: language, temperature: 0, temperatureFallbackCount: 2,
                     usePrefillPrompt: true, detectLanguage: false, skipSpecialTokens: true, withoutTimestamps: false,
-                    wordTimestamps: true, suppressBlank: true, concurrentWorkerCount: 1
+                    wordTimestamps: true, suppressBlank: true,
+                    compressionRatioThreshold: Repetition.limit(language), concurrentWorkerCount: 1
                 )) { _ in cancellation.isCancelled ? false : nil }
             } onCancel: { cancellation.cancel() }
             try Task.checkCancellation()
@@ -262,21 +263,29 @@ public actor SpeechRecognition {
         guard !samples.isEmpty,
               EnergyVAD(energyThreshold: 0.001).voiceActivity(in: samples).contains(true) else { return "" }
         try Task.checkCancellation()
-        let options = DecodingOptions(
-            task: .transcribe,
-            // Whisper detects the spoken language and writes it untranslated.
-            language: nil,
-            temperature: 0,
-            temperatureFallbackCount: 2,
-            detectLanguage: true,
-            skipSpecialTokens: true,
-            withoutTimestamps: true,
-            suppressBlank: true,
-            concurrentWorkerCount: 1
-        )
-        let results = try await speech.transcribe(audioArray: samples, decodeOptions: options)
+        let results = try await decode(samples, with: speech, timestamps: false)
         try Task.checkCancellation()
         return TextPolicy.normalized(results.map(\.text).joined(separator: " "))
+    }
+
+    /// Whisper detects the spoken language and writes it untranslated. The limit for repeated text follows the
+    /// language it reports: `heard` is what it reported for this recording before, and a passage in
+    /// another language that the limit may have spoiled is read once more.
+    private func decode(_ samples: [Float], with speech: WhisperKit, timestamps: Bool, heard: String? = nil,
+                        callback: TranscriptionCallback? = nil) async throws -> [TranscriptionResult] {
+        func read(_ limit: Float) async throws -> [TranscriptionResult] {
+            try await speech.transcribe(audioArray: samples, decodeOptions: DecodingOptions(
+                task: .transcribe, language: nil, temperature: 0, temperatureFallbackCount: 2,
+                detectLanguage: true, skipSpecialTokens: true, withoutTimestamps: !timestamps,
+                suppressBlank: true, compressionRatioThreshold: limit, concurrentWorkerCount: 1
+            ), callback: callback)
+        }
+        let limit = Repetition.limit(heard)
+        let results = try await read(limit)
+        try Task.checkCancellation()
+        guard let language = results.first?.language, Repetition.limit(language) != limit,
+              Repetition.mayHaveSpoiled(results.flatMap(\.segments)) else { return results }
+        return try await read(Repetition.limit(language))
     }
 
     /// One decode at a time, coalescing incoming audio rather than queueing old
@@ -346,6 +355,7 @@ public actor SpeechRecognition {
     ) async throws -> String {
         guard let speech = speech.model else { throw LocalFlowError.message(whisperLoadError ?? "Speech model is not loaded.") }
         var transcript = StreamingTranscript()
+        var heard: String?
         var decodedCount = 0
         var observedCount = 0
         while true {
@@ -372,14 +382,8 @@ public actor SpeechRecognition {
             // Keep the same quiet-speech/silence boundary as the file path.
             if !samples.isEmpty,
                EnergyVAD(energyThreshold: 0.001).voiceActivity(in: samples).contains(true) {
-                let options = DecodingOptions(
-                    task: .transcribe, language: nil, temperature: 0,
-                    temperatureFallbackCount: 2, detectLanguage: true,
-                    skipSpecialTokens: true, withoutTimestamps: false,
-                    suppressBlank: true, concurrentWorkerCount: 1
-                )
                 let sampleCount = recognitionCount
-                let results = try await speech.transcribe(audioArray: samples, decodeOptions: options) { _ in
+                let results = try await decode(samples, with: speech, timestamps: true, heard: heard) { _ in
                     let current = buffer.status()
                     if current.state == .cancelled { return false }
                     if case .failed = current.state { return false }
@@ -387,6 +391,7 @@ public actor SpeechRecognition {
                     if !final && current.state == .finished && current.recognitionSampleCount > sampleCount { return false }
                     return nil
                 }
+                heard = results.first?.language ?? heard
                 segments = results.flatMap(\.segments).map {
                     .init(start: startTime + $0.start, end: min(audioEnd, startTime + $0.end), text: $0.text)
                 }
@@ -417,6 +422,20 @@ public actor SpeechRecognition {
         // WhisperKit reports the chosen language's log probability.
         let value = Double(detected.langProbs[detected.language] ?? -.infinity)
         return (detected.language, value <= 0 ? exp(value) : min(1, value))
+    }
+}
+
+/// Whisper calls a text repetitive when its tokens compress more than this, and reads the audio again
+/// less strictly. Ordinary Hindi takes so many tokens a word that it passes the usual limit without
+/// repeating anything, and the second reading was the broken one.
+enum Repetition {
+    static let usual: Float = 2.4
+
+    static func limit(_ language: String?) -> Float { language == "hi" ? 3 : usual }
+
+    /// Whether another limit could have given another text: it was read again, or came above the usual one.
+    static func mayHaveSpoiled(_ segments: [TranscriptionSegment]) -> Bool {
+        segments.isEmpty || segments.contains { $0.temperature > 0 || $0.compressionRatio > usual }
     }
 }
 
