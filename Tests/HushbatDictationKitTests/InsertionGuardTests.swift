@@ -117,3 +117,34 @@ func aRefusedPressOfTheControlNeverReachesTheAppInFront() throws {
     #expect(keys.handle(.otherMouseUp, try mouse(.otherMouseUp)) == nil)
     #expect(released == 1)
 }
+
+/// macOS switches a slow or unwanted event tap off. The release of the held control may be
+/// lost with it, so the recording ends there. The app keeps what was said.
+@Test(.enabled(if: !IsSecureEventInputEnabled())) @MainActor
+func lostMonitoringEndsAnOwnedRecordingWithoutCancellingIt() async throws {
+    let keys = GlobalShortcut()
+    var lost = 0, cancelled = 0, withdrawn = 0
+    keys.isTrusted = { true }
+    keys.onPress = { .started }
+    keys.onMonitoringLost = { lost += 1; keys.recordingEnded() }
+    keys.onCancel = { cancelled += 1; return true }
+    keys.onPermissionLost = { withdrawn += 1 }
+    func press() throws {
+        let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 49, keyDown: true))
+        event.flags = [.maskControl, .maskAlternate]
+        #expect(keys.handle(.keyDown, event) == nil)
+    }
+    let interruption = try #require(CGEvent(source: nil))
+    _ = keys.handle(.tapDisabledByTimeout, interruption)
+    #expect(lost == 0)
+    try press()
+    _ = keys.handle(.tapDisabledByTimeout, interruption)
+    #expect(lost == 1 && cancelled == 0)
+    try press()
+    // Permission withdrawn: monitoring is not switched on again, and the app is told.
+    keys.isTrusted = { false }
+    _ = keys.handle(.tapDisabledByUserInput, interruption)
+    #expect(lost == 2 && cancelled == 0)
+    for _ in 0..<100 where withdrawn == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    #expect(withdrawn == 1)
+}

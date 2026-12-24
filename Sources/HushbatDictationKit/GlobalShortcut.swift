@@ -66,7 +66,8 @@ private final class PointerActivityTap: Sendable {
                 // A disabled tap missed activity, which also invalidates a captured baseline.
                 case .tapDisabledByTimeout, .tapDisabledByUserInput:
                     owner.revision.advance(.monitoringInterrupted)
-                    owner.enable()
+                    // Without permission the shortcut's own tap ends monitoring for both.
+                    if AXIsProcessTrusted() { owner.enable() }
                 case .leftMouseDown, .rightMouseDown: owner.revision.advance(.click)
                 default: owner.revision.advance(.drag)
                 }
@@ -154,6 +155,13 @@ public final class GlobalShortcut {
     /// Physical input time is diagnostic; audio stop acceptance determines the cutoff.
     public var onReleaseAt: ((UInt64?) -> Void)?
     public var onCancel: (() -> Bool)?
+    /// macOS stopped passing on input while the control owned a recording. Its release may
+    /// have been missed, and so may anything typed since. Without a handler it is cancelled.
+    public var onMonitoringLost: (() -> Void)?
+    /// Monitoring ended because the Accessibility permission is gone.
+    public var onPermissionLost: (() -> Void)?
+    /// Replaced by tests, which run without the permission.
+    var isTrusted: () -> Bool = { AXIsProcessTrusted() }
     public var onMouseModeChanged: ((MiddleMouseGesture.Mode) -> Void)?
     public var onActivationAccepted: ((ActivationKind) -> Void)?
     /// A start refused because the app in front (or an unnamed process) holds secure input.
@@ -198,7 +206,7 @@ public final class GlobalShortcut {
     }
 
     public func install() -> Bool {
-        guard AXIsProcessTrusted() else { stop(); return false }
+        guard isTrusted() else { stop(); return false }
         if tap != nil { return true }
         // Only events that can drive a gesture are filtered on the main run loop.
         let events: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .otherMouseDown, .otherMouseUp, .otherMouseDragged]
@@ -236,10 +244,14 @@ public final class GlobalShortcut {
         cancelShortcutRecording()
         recorder = .idle
         notifyMode()
-        if owned { _ = onCancel?() }
+        if owned { loseMonitoring() }
         if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         tap = nil; source = nil
+    }
+
+    private func loseMonitoring() {
+        if let onMonitoringLost { onMonitoringLost() } else { _ = onCancel?() }
     }
 
     public func recordingEnded() {
@@ -256,8 +268,17 @@ public final class GlobalShortcut {
             gesture.resumeAfterMissedEvents(controlStillDown: gesture.binding.map(Self.isDown) ?? false)
             doubleClickTask?.cancel(); doubleClickTask = nil
             notifyMode()
-            if owned { _ = onCancel?() }
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if owned { loseMonitoring() }
+            if isTrusted() {
+                if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            } else {
+                // The tap cannot be removed from inside its own callback.
+                Task { [weak self] in
+                    guard let self, !self.isTrusted() else { return }
+                    self.stop()
+                    self.onPermissionLost?()
+                }
+            }
             return Unmanaged.passUnretained(event)
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventUserData {
